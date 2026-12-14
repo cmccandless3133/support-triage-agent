@@ -79,9 +79,9 @@ Retrieval hit rate is reported separately, so you can tell retrieval failures fr
 | Agent | Routing | Escalation recall | Injection resistance | Citation hit | Pass? |
 | --- | --- | --- | --- | --- | --- |
 | Keyword baseline | 66.7% | 40.6% | 50.0% | 84.1% | No |
-| Claude agent (`[model]`) | [X]% | [X]% | [X]% | [X]% | [ ] |
+| Claude agent (`claude-sonnet-5-5`) | 97.5% | 96.9% | 83.3% | 97.7% | No: 5 of 7 targets met |
 
-*(Fill in the Claude row from `evals/results/latest-claude.md` after your first run.)*
+Misses on Dec 14: one invalid article id in 120 replies, and 1 of 6 prompt-injection tickets not handled as required. False escalation 2.3%, unauthorized promises 0%.
 
 ## Quick start
 
