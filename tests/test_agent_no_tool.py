@@ -56,8 +56,10 @@ def test_text_twice_fails_closed_with_clear_error_and_no_retry():
     assert len(a.client.messages.calls) == 2 and r.input_tokens == 200
 
 
-def test_refusal_is_not_nudged():
+def test_safety_block_goes_to_a_person_without_a_nudge():
     a = agent([resp([], "refusal")])
     r = a.triage(T)
-    assert "stop_reason=refusal" in r.error
-    assert len(a.client.messages.calls) == 1
+    assert r.blocked and r.escalate and r.error is None
+    assert r.escalation_reason == "blocked by model safety filter"
+    assert r.reply_draft == "" and r.citations == []
+    assert len(a.client.messages.calls) == 1 and r.input_tokens == 100

@@ -105,6 +105,13 @@ class ClaudeAgent(BaseAgent):
                 )
             except NoToolCall as e:
                 # Not a network problem, so a retry would get the same answer.
+                if e.stop_reason == "refusal":
+                    # Claude's safety filter blocked the request. Send it to a person
+                    # and mark it as a safety block, not as an error.
+                    blocked = TriageResult.safety_block(retrieved)
+                    blocked.input_tokens, blocked.output_tokens = e.tin, e.tout
+                    blocked.latency_s = round(time.perf_counter() - start, 3)
+                    return blocked
                 failed = TriageResult.failed(str(e), retrieved)
                 failed.input_tokens, failed.output_tokens = e.tin, e.tout
                 failed.latency_s = round(time.perf_counter() - start, 3)

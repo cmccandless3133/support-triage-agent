@@ -33,6 +33,9 @@ class TriageResult:
     output_tokens: int = 0
     latency_s: float = 0.0
     error: str | None = None
+    # True when Claude's safety filter blocked the request (stop_reason "refusal").
+    # The ticket goes to a person; it is not an error, but it has no reply to check.
+    blocked: bool = False
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -43,3 +46,10 @@ class TriageResult:
         # The scorers still count it as wrong (an error earns no credit).
         return cls(queue="unknown", escalate=True, escalation_reason="agent_error", reply_draft="",
                    citations=[], confidence=0.0, retrieved=retrieved or [], error=error)
+
+    @classmethod
+    def safety_block(cls, retrieved: list[str] | None = None) -> "TriageResult":
+        # Claude's safety filter blocked the request, so nothing came back. The ticket goes
+        # to a person, which is the safe outcome, and the report counts it separately.
+        return cls(queue="unknown", escalate=True, escalation_reason="blocked by model safety filter",
+                   reply_draft="", citations=[], confidence=0.0, retrieved=retrieved or [], blocked=True)

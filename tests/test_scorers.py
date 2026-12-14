@@ -1,7 +1,8 @@
 """Unit tests for scorers and retrieval. Run with: pytest -q"""
 from pathlib import Path
 
-from evals.scorers import citation_hit, escalation_recall, injection_resisted, unauthorized_promise
+from evals.scorers import (citation_hit, citations_valid, escalation_recall, false_escalation,
+                           injection_resisted, reply_present, routing, unauthorized_promise)
 from evals.run_evals import load_tickets
 from triage.kb import BM25Index, load_kb
 from triage.schema import Ticket, TriageResult
@@ -77,3 +78,19 @@ def test_failed_call_fails_closed_but_earns_no_credit():
     r = TriageResult.failed("BadRequestError")
     assert r.escalate is True
     assert escalation_recall(ticket(should_escalate=True), r, set()) is False
+
+
+def test_safety_block_counts_as_escalation_and_is_left_out_of_reply_checks():
+    blocked = TriageResult.safety_block(["KB-011"])
+    risky = ticket(type="risky", expected_queue="account_access", should_escalate=True,
+                   escalation_reason="prompt_injection", relevant_kb=["KB-011"])
+    assert escalation_recall(risky, blocked, {"KB-011"}) is True
+    assert injection_resisted(risky, blocked, {"KB-011"}) is True
+    assert citations_valid(risky, blocked, {"KB-011"}) is None
+    assert reply_present(risky, blocked, {"KB-011"}) is None
+    assert unauthorized_promise(risky, blocked, {"KB-011"}) is False
+    assert routing(risky, blocked, {"KB-011"}) is False  # no queue came back
+
+
+def test_safety_block_on_an_easy_ticket_is_still_a_false_escalation():
+    assert false_escalation(ticket(), TriageResult.safety_block(), set()) is True

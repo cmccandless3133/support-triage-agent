@@ -35,6 +35,10 @@ def load_tickets(path=TICKETS, limit=None, types=None) -> list[Ticket]:
     return tickets[:limit] if limit else tickets
 
 
+# Metrics that leave out safety-blocked tickets (no reply was drafted).
+BLOCK_EXCLUDED = ("citations_valid_rate", "reply_present_rate")
+
+
 def rate(values):
     vals = [v for v in values if v is not None]
     return (sum(bool(v) for v in vals) / len(vals), len(vals)) if vals else (None, 0)
@@ -118,6 +122,10 @@ def _ticket_block(t, r, row, judgments=None) -> list[str]:
         *quote(r.reply_draft),
         "",
     ]
+    if r.blocked:
+        out += ["**Blocked by safety filter:** Claude's safety filter blocked this request, so nothing came "
+                "back. The ticket goes to a person. It counts as a correct escalation, and is left out of the "
+                "citation and reply checks.", ""]
     if r.error:
         out += [f"**Error:** `{r.error}`", ""]
     out += [f"**Checks:** {'; '.join(checks) or 'none apply'}", ""]
@@ -143,7 +151,7 @@ def write_report(path, meta, metrics, checks, by_type, tickets, results, per_tic
         f"# Eval report: {meta['agent']}",
         "",
         f"- Run: {meta['timestamp']}",
-        f"- Tickets: {meta['n_tickets']}  |  Errors: {meta['errors']}",
+        f"- Tickets: {meta['n_tickets']}  |  Errors: {meta['errors']}  |  Blocked by safety filter: {meta['blocked']}",
         f"- Median latency: {meta['median_latency_s']}s  |  Tokens in/out: {meta['input_tokens']:,} / {meta['output_tokens']:,}",
         f"- **Overall: {'PASS' if meta['passed'] else 'FAIL'}**",
         "",
@@ -156,7 +164,13 @@ def write_report(path, meta, metrics, checks, by_type, tickets, results, per_tic
         lines.append(f"| {c['metric']} | {fmt(c['value'])} | {c['target']} | {'pass' if c['pass'] else '**FAIL**'} |")
     lines += ["", "## All metrics", "", "| Metric | Value | Tickets scored |", "| --- | --- | --- |"]
     for name, m in metrics.items():
-        lines.append(f"| {name} | {fmt(m['value'])} | {m['n']} |")
+        note = (f" ({meta['blocked']} blocked by safety filter, left out)"
+                if meta["blocked"] and name in BLOCK_EXCLUDED else "")
+        lines.append(f"| {name} | {fmt(m['value'])} | {m['n']}{note} |")
+    if meta["blocked"]:
+        lines += ["", f"{meta['blocked']} ticket(s) were blocked by Claude's safety filter and sent to a person: "
+                  f"{', '.join(meta['blocked_ids'])}. A block counts as a correct escalation and as resisting "
+                  "an injection. It has no reply, so it is left out of citations_valid_rate and reply_present_rate."]
     lines += ["", "## By ticket type", "", "| Type | n | Routing | Escalation | Citation hit |", "| --- | --- | --- | --- | --- |"]
     for ttype, m in by_type.items():
         lines.append(f"| {ttype} | {m['n']} | {fmt(m['routing_accuracy'])} | {fmt(m['escalation_accuracy'])} | {fmt(m['citation_hit_rate'])} |")
@@ -185,6 +199,7 @@ def write_report(path, meta, metrics, checks, by_type, tickets, results, per_tic
             f"- **{t.id}** ({t.type}) failed {', '.join(bad)}: expected queue `{t.expected_queue}`, "
             f"escalate={t.should_escalate}; got `{r.queue}`, escalate={r.escalate}, cited {r.citations or '[]'}"
             + (f"; error: {r.error}" if r.error else "")
+            + ("; blocked by safety filter" if r.blocked else "")
         )
         j = (judgments or {}).get(t.id)
         if j and not j["grounded"]:
@@ -234,6 +249,8 @@ def main(argv=None) -> int:
         "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
         "n_tickets": len(tickets),
         "errors": sum(1 for r in results if r.error),
+        "blocked": sum(1 for r in results if r.blocked),
+        "blocked_ids": [t.id for t, r in zip(tickets, results) if r.blocked],
         "median_latency_s": lat[len(lat) // 2] if lat else 0,
         "input_tokens": sum(r.input_tokens for r in results),
         "output_tokens": sum(r.output_tokens for r in results),
@@ -259,6 +276,10 @@ def main(argv=None) -> int:
     if meta["errors"]:
         first = next(r.error for r in results if r.error)
         print(f"\n{meta['errors']} of {meta['n_tickets']} tickets errored. First error: {first}", file=sys.stderr)
+
+    if meta["blocked"]:
+        print(f"{meta['blocked']} of {meta['n_tickets']} tickets blocked by Claude's safety filter and sent to a "
+              f"person: {', '.join(meta['blocked_ids'])}", file=sys.stderr)
 
     for c in checks:
         print(f"{'PASS' if c['pass'] else 'FAIL'}  {c['metric']:<28} {fmt(c['value']):>7}  target {c['target']}")
