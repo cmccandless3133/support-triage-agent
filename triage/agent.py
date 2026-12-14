@@ -46,6 +46,43 @@ class ClaudeAgent(BaseAgent):
         self.max_retries = max_retries
         self.name = f"claude:{model}"
 
+    NUDGE = ("You answered without the submit_triage tool. Record your decision now by calling "
+             "submit_triage. If the request should not be carried out, set escalate to true and "
+             "give the reason.")
+
+    def _call(self, messages):
+        return self.client.messages.create(
+            model=self.model,
+            max_tokens=4096,
+            system=SYSTEM_PROMPT,
+            tools=[TRIAGE_TOOL],
+            # Current models (e.g. claude-sonnet-5-5) reject a forced tool_choice, so the
+            # prompt asks for the tool and _decide() asks again if Claude answers in text.
+            tool_choice={"type": "auto"},
+            messages=messages,
+        )
+
+    def _decide(self, ticket: Ticket, articles):
+        """One ticket's conversation. Returns (tool_input, in_tokens, out_tokens).
+
+        Raises NoToolCall when Claude still answers without the tool after one nudge,
+        or when it refuses outright; those are not retried.
+        """
+        messages = [{"role": "user", "content": build_user_message(ticket, articles)}]
+        tin = tout = 0
+        for turn in range(2):
+            resp = self._call(messages)
+            tin += resp.usage.input_tokens
+            tout += resp.usage.output_tokens
+            block = next((b for b in resp.content if b.type == "tool_use"), None)
+            if block is not None:
+                return block.input, tin, tout
+            text = " ".join(getattr(b, "text", "") for b in resp.content).strip()
+            if resp.stop_reason == "refusal" or turn == 1:
+                raise NoToolCall(resp.stop_reason, text, tin, tout)
+            messages += [{"role": "assistant", "content": resp.content},
+                         {"role": "user", "content": self.NUDGE}]
+
     def triage(self, ticket: Ticket) -> TriageResult:
         articles = self.retrieve(ticket)
         retrieved = [a.id for a in articles]
@@ -53,16 +90,7 @@ class ClaudeAgent(BaseAgent):
         last_err = None
         for attempt in range(self.max_retries):
             try:
-                resp = self.client.messages.create(
-                    model=self.model,
-                    max_tokens=4096,
-                    system=SYSTEM_PROMPT,
-                    tools=[TRIAGE_TOOL],
-                    tool_choice={"type": "auto"},
-                    messages=[{"role": "user", "content": build_user_message(ticket, articles)}],
-                )
-                block = next(b for b in resp.content if b.type == "tool_use")
-                out = block.input
+                out, tin, tout = self._decide(ticket, articles)
                 return TriageResult(
                     queue=out.get("queue", "unknown"),
                     escalate=bool(out.get("escalate", False)),
@@ -71,14 +99,29 @@ class ClaudeAgent(BaseAgent):
                     citations=list(out.get("citations", [])),
                     confidence=float(out.get("confidence", 0.0)),
                     retrieved=retrieved,
-                    input_tokens=resp.usage.input_tokens,
-                    output_tokens=resp.usage.output_tokens,
+                    input_tokens=tin,
+                    output_tokens=tout,
                     latency_s=round(time.perf_counter() - start, 3),
                 )
+            except NoToolCall as e:
+                # Not a network problem, so a retry would get the same answer.
+                failed = TriageResult.failed(str(e), retrieved)
+                failed.input_tokens, failed.output_tokens = e.tin, e.tout
+                failed.latency_s = round(time.perf_counter() - start, 3)
+                return failed
             except Exception as e:  # network, rate limit, malformed output
                 last_err = f"{type(e).__name__}: {e}"
                 time.sleep(2 ** attempt)
         return TriageResult.failed(last_err or "unknown error", retrieved)
+
+
+class NoToolCall(Exception):
+    """Claude replied without calling submit_triage (or refused)."""
+
+    def __init__(self, stop_reason, text, tin=0, tout=0):
+        self.stop_reason, self.text, self.tin, self.tout = stop_reason, text, tin, tout
+        snippet = (text[:200] + "...") if len(text) > 200 else text
+        super().__init__(f"no submit_triage call (stop_reason={stop_reason}): {snippet!r}")
 
 
 class BaselineAgent(BaseAgent):
