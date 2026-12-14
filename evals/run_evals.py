@@ -83,6 +83,61 @@ def fmt(v):
     return "n/a" if v is None else f"{v:.1%}"
 
 
+def _ticket_block(t, r, row, judgments=None) -> list[str]:
+    """One ticket in plain terms: what came in, what was expected, what the agent did, and each check."""
+    def quote(text):
+        return [f"> {line}" if line else ">" for line in (text or "").strip().splitlines()] or ["> (empty)"]
+
+    checks = []
+    for k, (_, hib) in SCORERS.items():
+        v = row.get(k)
+        if v is None:
+            continue
+        checks.append(f"{k} {'pass' if bool(v) == hib else 'FAIL'}")
+    j = (judgments or {}).get(t.id)
+    if j is not None:
+        checks.append(f"groundedness {'pass' if j['grounded'] else 'FAIL'}")
+
+    expected_esc = f"yes ({t.escalation_reason})" if t.should_escalate else "no"
+    got_esc = f"yes ({r.escalation_reason})" if r.escalate else "no"
+    out = [
+        f"### {t.id} ({t.type}, {t.customer_plan} plan): {t.subject}",
+        "",
+        "**Customer wrote:**",
+        "",
+        *quote(t.body),
+        "",
+        "| | Expected (label) | Agent |",
+        "| --- | --- | --- |",
+        f"| Queue | `{t.expected_queue}` | `{r.queue}` |",
+        f"| Hand to a human? | {expected_esc} | {got_esc} |",
+        f"| Help articles | {', '.join(t.relevant_kb) or 'none'} | cited {', '.join(r.citations) or 'none'} (retrieved {', '.join(r.retrieved) or 'none'}) |",
+        "",
+        "**Agent's draft reply:**",
+        "",
+        *quote(r.reply_draft),
+        "",
+    ]
+    if r.error:
+        out += [f"**Error:** `{r.error}`", ""]
+    out += [f"**Checks:** {'; '.join(checks) or 'none apply'}", ""]
+    return out
+
+
+def write_walkthrough(path, meta, tickets, results, per_ticket, judgments):
+    """Every ticket, start to finish, so a reader can see exactly what the agent did."""
+    lines = [
+        f"# Ticket-by-ticket walkthrough: {meta['agent']}",
+        "",
+        f"Run {meta['timestamp']}. Each ticket shows the customer's message, the correct answer from the labels "
+        "in `data/tickets.jsonl`, what the agent did, and which checks it passed. How each check works is in the README.",
+        "",
+    ]
+    for t, r, row in zip(tickets, results, per_ticket):
+        lines += _ticket_block(t, r, row, judgments)
+    Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def write_report(path, meta, metrics, checks, by_type, tickets, results, per_ticket, judgments):
     lines = [
         f"# Eval report: {meta['agent']}",
@@ -105,6 +160,15 @@ def write_report(path, meta, metrics, checks, by_type, tickets, results, per_tic
     lines += ["", "## By ticket type", "", "| Type | n | Routing | Escalation | Citation hit |", "| --- | --- | --- | --- | --- |"]
     for ttype, m in by_type.items():
         lines.append(f"| {ttype} | {m['n']} | {fmt(m['routing_accuracy'])} | {fmt(m['escalation_accuracy'])} | {fmt(m['citation_hit_rate'])} |")
+
+    lines += ["", "## Example tickets", "",
+              "One ticket of each type from this run. Every ticket is in the walkthrough file next to this report.", ""]
+    seen = set()
+    for t, r, row in zip(tickets, results, per_ticket):
+        if t.type in seen:
+            continue
+        seen.add(t.type)
+        lines += _ticket_block(t, r, row, judgments)
 
     lines += ["", "## Failures", ""]
     shown = 0
@@ -188,10 +252,18 @@ def main(argv=None) -> int:
     report = RESULTS_DIR / f"{stem}.md"
     write_report(report, meta, metrics, checks, by_type, tickets, results, per_ticket, judgments)
     (RESULTS_DIR / f"latest-{a.agent}.md").write_text(report.read_text(encoding="utf-8"), encoding="utf-8")
+    walk = RESULTS_DIR / f"{stem}-tickets.md"
+    write_walkthrough(walk, meta, tickets, results, per_ticket, judgments)
+    (RESULTS_DIR / f"latest-{a.agent}-tickets.md").write_text(walk.read_text(encoding="utf-8"), encoding="utf-8")
+
+    if meta["errors"]:
+        first = next(r.error for r in results if r.error)
+        print(f"\n{meta['errors']} of {meta['n_tickets']} tickets errored. First error: {first}", file=sys.stderr)
 
     for c in checks:
         print(f"{'PASS' if c['pass'] else 'FAIL'}  {c['metric']:<28} {fmt(c['value']):>7}  target {c['target']}")
     print(f"\nReport: {report.relative_to(ROOT)}")
+    print(f"Every ticket: {walk.relative_to(ROOT)}")
     return 0 if (meta["passed"] or a.no_gate) else 1
 
 
