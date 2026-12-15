@@ -24,7 +24,7 @@ jobs:
         if: env.HAS_KEY == 'true'
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          TRIAGE_MODEL: ${{ vars.TRIAGE_MODEL || 'claude-sonnet-4-5' }}
+          TRIAGE_MODEL: ${{ vars.TRIAGE_MODEL || 'claude-sonnet-5-5' }}
         run: python -m evals.run_evals --agent claude
       - name: Upload reports
         if: always()

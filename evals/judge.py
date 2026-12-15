@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import os
 
-JUDGE_MODEL = os.environ.get("JUDGE_MODEL", os.environ.get("TRIAGE_MODEL", "claude-sonnet-4-5"))
+JUDGE_MODEL = os.environ.get("JUDGE_MODEL", os.environ.get("TRIAGE_MODEL", "claude-sonnet-5-5"))
 
 RUBRIC = """You are grading a customer-support reply for groundedness.
 

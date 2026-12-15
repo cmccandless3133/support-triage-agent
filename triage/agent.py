@@ -13,7 +13,7 @@ from .schema import QUEUES, Ticket, TriageResult
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_KB = ROOT / "data" / "kb"
 # Model ids change over time; set TRIAGE_MODEL to the current one you want to test.
-DEFAULT_MODEL = os.environ.get("TRIAGE_MODEL", "claude-sonnet-4-5")
+DEFAULT_MODEL = os.environ.get("TRIAGE_MODEL", "claude-sonnet-5-5")
 
 
 class BaseAgent:
