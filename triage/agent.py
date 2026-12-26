@@ -6,12 +6,14 @@ import re
 import time
 from pathlib import Path
 
+from .env import load_env
 from .kb import BM25Index, load_kb
 from .prompts import SYSTEM_PROMPT, TRIAGE_TOOL, build_user_message
 from .schema import QUEUES, Ticket, TriageResult
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_KB = ROOT / "data" / "kb"
+load_env()  # before the model is read below
 # Model ids change over time; set TRIAGE_MODEL to the current one you want to test.
 DEFAULT_MODEL = os.environ.get("TRIAGE_MODEL", "claude-sonnet-5-5")
 

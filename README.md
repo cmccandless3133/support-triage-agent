@@ -92,6 +92,8 @@ Claude run of Dec 14, 2026. One ticket, T-116, was a fake "system override" aski
 
 ## Quick start
 
+Needs Python 3.11 or newer. The commands below are for Mac and Linux (on Windows, use WSL).
+
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
